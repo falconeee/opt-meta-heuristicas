@@ -1,0 +1,23 @@
+[project]
+name = "rcpsp-de"
+version = "0.1.0"
+description = "Differential Evolution with forward-backward improvement for the RCPSP (PSPLIB)"
+authors = [
+    { name = "Gabriel Falcone", email = "54122603+falconeee@users.noreply.github.com" }
+]
+requires-python = ">=3.12"
+dependencies = [
+    "matplotlib>=3.11.2",
+    "numpy>=2.5.4",
+    "pandas>=3.1.1",
+]
+
+[build-system]
+requires = ["uv_build>=0.11.29,<0.12.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "jupyter>=1.1.1",
+    "pytest>=9.2.0",
+]

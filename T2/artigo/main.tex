@@ -1,0 +1,446 @@
+\documentclass[12pt]{article}
+
+\usepackage{sbc-template}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage[brazil]{babel}
+\usepackage{graphicx,url}
+\usepackage{amsmath,amssymb}
+\usepackage{icomma}
+\usepackage{booktabs}
+\usepackage{multirow}
+\usepackage{algorithm}
+\usepackage[noend]{algpseudocode}
+
+% Pseudocódigo em português
+\floatname{algorithm}{Algoritmo}
+\algrenewcommand\algorithmicrequire{\textbf{Entrada:}}
+\algrenewcommand\algorithmicensure{\textbf{Saída:}}
+\algrenewcommand\algorithmicwhile{\textbf{enquanto}}
+\algrenewcommand\algorithmicdo{\textbf{faça}}
+\algrenewcommand\algorithmicfor{\textbf{para}}
+\algrenewcommand\algorithmicif{\textbf{se}}
+\algrenewcommand\algorithmicthen{\textbf{então}}
+\algrenewcommand\algorithmicelse{\textbf{senão}}
+\algrenewcommand\algorithmicreturn{\textbf{retorne}}
+\algrenewcommand\algorithmicfunction{\textbf{função}}
+
+
+% posicionamento de figuras e tabelas mais flexível
+\renewcommand{\topfraction}{0.9}
+\renewcommand{\bottomfraction}{0.8}
+\renewcommand{\textfraction}{0.07}
+\renewcommand{\floatpagefraction}{0.8}
+\setcounter{topnumber}{3}
+\setcounter{bottomnumber}{2}
+\setcounter{totalnumber}{4}
+
+\newcommand{\x}{\mathbf{x}}
+\newcommand{\vv}{\mathbf{v}}
+\newcommand{\uu}{\mathbf{u}}
+\newcommand{\Cmax}{C_{\max}}
+% \input não expansível quebra \bottomrule dentro de tabular; usa-se o primitivo
+\makeatletter\newcommand{\tabinput}[1]{\@@input #1 }\makeatother
+
+\sloppy
+\raggedbottom
+
+\title{Evolução Diferencial com melhoria por justificação para o\\
+Problema de Escalonamento de Projetos com Restrição de Recursos}
+
+\author{Gabriel Falcone da Silva\inst{1}}
+
+\address{Programa de Pós-Graduação em Informática (PPGI)\\
+  Universidade Federal do Espírito Santo (UFES) -- Vitória, ES -- Brasil
+  \email{gabriel.silva.97@edu.ufes.br}
+}
+
+\begin{document}
+
+\maketitle
+
+\begin{abstract}
+  This paper adapts Differential Evolution (DE) to the Resource-Constrained Project Scheduling
+  Problem (RCPSP), which asks for activity start times that respect precedences and resource
+  capacities while minimizing the makespan. Individuals are random-key vectors decoded by the serial
+  schedule generation scheme; every schedule is improved by forward-backward improvement with
+  Lamarckian write-back, and a partial restart keeps diversity. After a manual calibration, the
+  method found the optimum in all 130 runs on 26 j30 instances and in 125 of 130 runs on 26 j60
+  instances, and stayed 1.2\% above the best known values on three j120 instances.
+\end{abstract}
+
+\begin{resumo}
+  Este artigo adapta a Evolução Diferencial (ED) ao Problema de Escalonamento de Projetos com
+  Restrição de Recursos (RCPSP), que busca instantes de início para as atividades que respeitem
+  precedências e capacidades dos recursos, minimizando a duração do projeto (\emph{makespan}). Os
+  indivíduos são vetores de chaves aleatórias decodificados pelo esquema serial de geração de
+  cronogramas; cada cronograma é melhorado por justificação dupla, com o resultado reescrito nas
+  chaves, e um reinício parcial mantém a diversidade. Após a calibração manual, o método encontrou o
+  ótimo em todas as 130 execuções em 26 instâncias j30 e em 125 de 130 em 26 instâncias j60, e
+  ficou 1,2\% acima dos melhores valores conhecidos em três instâncias j120.
+\end{resumo}
+
+% =============================================================================
+\section{Introdução}\label{sec:intro}
+% =============================================================================
+
+Planejar um projeto é decidir quando cada atividade será executada, respeitando relações de
+precedência e a disponibilidade de recursos limitados, como equipes e máquinas. O Problema de
+Escalonamento de Projetos com Restrição de Recursos (RCPSP, do inglês \emph{Resource-Constrained
+Project Scheduling Problem}) busca, dadas as durações, as precedências, os consumos e as capacidades
+dos recursos, um cronograma viável de menor duração total, o \emph{makespan} $\Cmax$
+\cite{rocha2023}. O problema aparece em construção civil, manufatura e desenvolvimento de software,
+e é NP-difícil no sentido forte \cite{blazewicz1983}, o que justifica o uso de meta-heurísticas.
+
+Seja $J = \{0, 1, \dots, n+1\}$ o conjunto de atividades, em que $0$ e $n+1$ são atividades fictícias
+de duração zero que marcam o início e o fim do projeto; $d_i$ é a duração da atividade $i$, $K$ o
+conjunto de recursos renováveis, $R_k$ a capacidade do recurso $k$, $c_{ik}$ o consumo de $k$ por $i$
+e $E$ o conjunto de pares $(i,j)$ em que $i$ precede $j$. Com variáveis binárias $x_{it} = 1$ se $i$
+começa no instante $t \in P_i$, a formulação de \cite{melo2018,rocha2023} é
+\begin{align}
+  \min\ m \quad \text{s.a.}\quad
+  & \textstyle\sum_{t\in P_i} x_{it} = 1, \quad \forall i \in J, \label{eq:um}\\
+  & \textstyle\sum_{i\in J} \sum_{t\in P_i:\, t \le \tau < t+d_i} c_{ik}\, x_{it} \le R_k, \quad \forall k\in K,\ \forall \tau, \label{eq:rec}\\
+  & \textstyle x_{it} \le \sum_{q\in P_j:\, q \ge t+d_i} x_{jq}, \quad \forall (i,j) \in E,\ \forall t\in P_i, \label{eq:prec}\\
+  & \textstyle m \ge \sum_{t\in P_i} (t+d_i)\, x_{it}, \quad \forall i \in J;\qquad x_{it}\in\{0,1\}. \label{eq:mk}
+\end{align}
+As restrições~\eqref{eq:um} dão um único início a cada atividade, \eqref{eq:rec} limitam o uso de
+cada recurso em cada instante, \eqref{eq:prec} impõem as precedências e \eqref{eq:mk} definem $m$
+como o término da última atividade. A PSPLIB \cite{kolisch1997psplib} reúne as instâncias de teste
+mais usadas, com 30, 60, 90 e 120 atividades.
+
+A maioria das heurísticas para o RCPSP combina um \emph{esquema de geração de cronogramas} (SGS,
+do inglês \emph{schedule generation scheme}), que transforma uma ordem de prioridade das atividades
+em um cronograma viável, com uma meta-heurística que busca boas ordens \cite{kolisch2006}, como o
+algoritmo genético de Hartmann \cite{hartmann1998}. Valls, Ballestín e Quintanilla mostraram que a
+\emph{justificação dupla} melhora significativamente 22 algoritmos diferentes \cite{valls2005}, e
+Debels et al.\ usaram \emph{chaves aleatórias} \cite{bean1994} para aplicar ao problema operadores
+de espaços contínuos \cite{debels2006}; a mesma ideia permitiu usar a Evolução Diferencial na versão
+com múltiplos modos do problema \cite{damak2009}.
+
+A Evolução Diferencial (ED) foi proposta por Storn e Price para otimização global em espaços
+contínuos \cite{storn1995,storn1997} e segue ativa na literatura, com variantes adaptativas como o
+jDE \cite{brest2006}, o JADE \cite{zhang2009} e o SHADE \cite{tanabe2013}
+\cite{reyesdavila2025}. Este trabalho tem como objetivo adaptar a ED clássica
+(DE/rand/1/bin) ao RCPSP, calibrar seus parâmetros e avaliá-la em 55 instâncias da PSPLIB.
+A Seção~\ref{sec:repr} apresenta a representação; as Seções~\ref{sec:alg}
+a~\ref{sec:divint}, o algoritmo, seus operadores e o equilíbrio entre diversificação e
+intensificação; a Seção~\ref{sec:impl}, a implementação; a Seção~\ref{sec:exp}, os experimentos; e
+a Seção~\ref{sec:conc}, as conclusões.
+
+% =============================================================================
+\section{Representação de uma solução}\label{sec:repr}
+% =============================================================================
+
+Uma solução do RCPSP é um vetor de instantes de início $S = (S_0, \dots, S_{n+1})$, mas a ED
+trabalha com vetores reais. Por isso, cada indivíduo é um vetor de \textbf{chaves aleatórias}
+$\x \in [0,1]^n$, uma chave por atividade real: quanto maior a chave, maior a prioridade. A
+decodificação tem duas etapas. (1) \textbf{Chaves $\to$ lista}: a cada passo, entre as atividades
+\emph{elegíveis} (ainda não escolhidas e com todas as predecessoras já escolhidas), escolhe-se a de
+maior chave, o que produz uma lista $L$ compatível com as precedências. (2) \textbf{Lista $\to$
+cronograma}: o SGS serial programa as atividades de $L$ uma a uma, cada uma no menor instante
+posterior ao término de suas predecessoras em que há capacidade livre de todos os recursos durante
+os seus $d_j$ períodos \cite{kolisch2006}.
+
+A função objetivo é o \emph{makespan} do cronograma, $f(\x) = \Cmax(S) = \max_j (S_j + d_j)$. Como o
+SGS só programa uma atividade depois de suas predecessoras e quando há recurso disponível,
+\textbf{todo vetor de chaves gera um cronograma viável}, sem necessidade de penalidades; ainda
+assim, cada cronograma retornado é conferido por uma verificação independente das precedências e do
+consumo de cada recurso em cada período.
+
+Na Figura~\ref{fig:decod}, com seis atividades e um recurso de capacidade 4, as atividades 1, 2 e 3
+são elegíveis no passo 1, e a 1 vence (chave $0{,}92$). A atividade 2 só começa em $t = 3$, pois
+precisa de 3 unidades e a atividade 1 ocupa 2 das 4 até esse instante. O cronograma tem
+$\Cmax = 13$; a justificação o reduz para 10 (Seção~\ref{sec:ops}), e o ótimo, obtido enumerando as
+$6!$ listas, é 9.
+
+\begin{figure}[!htbp]
+\centering
+\includegraphics[width=.82\textwidth]{figuras/exemplo_decodificacao.png}
+\caption{Decodificação de um vetor de chaves aleatórias: (a) rede do projeto, com duração $d$ e
+consumo $r$ de cada atividade; (b) chaves e passos do SGS serial; (c) cronograma; (d) uso do
+recurso ao longo do tempo.}
+\label{fig:decod}
+\end{figure}
+
+% =============================================================================
+\section{Descrição geral do algoritmo}\label{sec:alg}
+% =============================================================================
+
+O Algoritmo~\ref{alg:defbi} resume o método proposto, chamado aqui de ED+FBI; as linhas 16--20
+detalham a avaliação de um vetor de chaves.
+
+\begin{algorithm}[!htbp]
+\caption{ED+FBI para o RCPSP}\label{alg:defbi}
+\begin{algorithmic}[1]
+\Require instância, $NP$, $F$, $CR$, $G_{\max}$, $G_{sm}$, $G_r$, $\rho$
+\For{$i = 1, \dots, NP$}
+  \State $\x_i \gets$ vetor sorteado em $[0,1]^n$;\ $(f_i, \x_i) \gets \Call{Avaliar}{\x_i}$
+\EndFor
+\State $\x^* \gets$ melhor $\x_i$;\ $G \gets 0$;\ $G_m \gets 0$;\ $G_{re} \gets 0$
+\While{$G < G_{\max}$ \textbf{e} $G - G_m < G_{sm}$}
+  \State $G \gets G + 1$
+  \For{$i = 1, \dots, NP$}
+    \State sortear $r_1 \ne r_2 \ne r_3 \ne i$;\ $\vv \gets \x_{r_1} + F\,(\x_{r_2} - \x_{r_3})$ \Comment{mutação}
+    \State trazer para $[0,1]$ as coordenadas de $\vv$ fora do intervalo \Comment{\emph{bounce-back}}
+    \State $u_j \gets v_j$ se $\mathrm{rand}_j < CR$ ou $j = j_{rand}$; senão $u_j \gets x_{i,j}$ \Comment{cruzamento}
+    \State $(f_u, \uu) \gets \Call{Avaliar}{\uu}$
+    \If{$f_u \le f_i$} $\x'_i \gets \uu$ \textbf{senão} $\x'_i \gets \x_i$ \EndIf \Comment{seleção}
+    \If{$f_u < f(\x^*)$} $\x^* \gets \uu$;\ $G_m \gets G$ \EndIf
+  \EndFor
+  \State $\x \gets \x'$
+  \If{$G - \max(G_m, G_{re}) \ge G_r$} \Comment{reinício parcial}
+    \State manter os $\lceil \rho NP \rceil$ melhores, sortear e avaliar os demais;\ $G_{re} \gets G$
+  \EndIf
+\EndWhile
+\Ensure $\x^*$ e o cronograma $S(\x^*)$
+\Statex
+\Function{Avaliar}{$\x$}
+  \State $L \gets$ lista: a cada passo, a elegível de maior chave;\ $S \gets \Call{SGS-Serial}{L}$
+  \State $S' \gets \Call{FBI}{S}$ \Comment{justificação dupla, Seção~\ref{sec:ops}}
+  \If{$\Cmax(S') < \Cmax(S)$} $S \gets S'$;\ $\x \gets$ chaves de $S'$ \EndIf \Comment{escrita lamarckiana}
+  \State \Return $(\Cmax(S), \x)$
+\EndFunction
+\end{algorithmic}
+\end{algorithm}
+
+
+As linhas 1--2 do Algoritmo~\ref{alg:defbi} sorteiam e avaliam a população inicial, e a linha~3
+guarda a melhor solução e os contadores $G_m$ (geração da última melhora) e $G_{re}$ (do último
+reinício). O laço da linha~4 implementa os dois critérios de parada exigidos: no máximo $G_{\max}$
+gerações e no máximo $G_{sm}$ gerações sem melhora; na calibração, um limite de 180~s os substitui.
+Para cada alvo $\x_i$, a linha~7 gera o mutante da ED/rand/1, a linha~8 corrige as coordenadas fora
+de $[0,1]$, a linha~9 faz o cruzamento binomial (a coordenada $j_{rand}$ vem sempre do mutante) e a
+linha~10 avalia o vetor experimental, que substitui o alvo se for \emph{pelo menos tão bom} quanto
+ele (linha~11); a linha~12 atualiza a melhor solução. Como na ED original \cite{storn1997}, a nova
+população só substitui a atual ao fim da geração (linha~13). Após $G_r$ gerações sem melhora desde
+a última melhora ou reinício, as linhas 14--15 mantêm a fração $\rho$ dos melhores e sorteiam o
+restante. Em \textsc{Avaliar}, a linha~17 decodifica as chaves, a linha~18 aplica a justificação
+dupla e, se ela reduzir o \emph{makespan}, a linha~19 reescreve as chaves: a $p$-ésima atividade da
+lista usada na última passada recebe a chave $1 - (p-1)/(n-1)$, e a decodificação passa a
+reproduzir o cronograma melhorado. Essa \emph{escrita lamarckiana} faz os descendentes herdarem a
+melhoria da busca local.
+
+% =============================================================================
+\section{Operadores e estratégias de exploração}\label{sec:ops}
+% =============================================================================
+
+\textbf{Mutação e cruzamento sobre chaves.} Uma diferença $x_{r_2,j} - x_{r_3,j}$ grande indica que
+dois indivíduos discordam sobre a prioridade da atividade $j$; somá-la ao vetor-base muda a posição
+de $j$ na lista e, portanto, a ordem em que ela disputa os recursos. Com $CR$ pequeno, o vetor
+experimental herda poucas coordenadas do mutante, e sua lista difere da do alvo em poucas posições
+(um movimento local no espaço de listas); com $CR$ grande, a ordem muda em muitos pontos.
+\textbf{Correção de limites.} Uma coordenada $v_j < 0$ é sorteada entre $0$ e $x_{i,j}$, e uma
+$v_j > 1$, entre $x_{i,j}$ e $1$, o que evita acumular chaves nas bordas e criar empates.
+
+\textbf{SGS serial.} O passo mais caro é achar o menor início viável de cada atividade. A
+implementação mantém uma matriz com a capacidade livre de cada recurso por período e, quando a janela
+$[t, t+d_j)$ não comporta a atividade, salta para o período seguinte ao \emph{último} conflito da
+janela, já que nenhum início anterior a ele pode ser viável.
+
+\textbf{Justificação dupla (FBI).} A melhoria \emph{forward-backward} \cite{valls2005} aplica duas
+passadas do SGS: na \emph{justificação à direita}, as atividades são reprogramadas em ordem
+decrescente de término, cada uma o mais tarde possível (na rede com as precedências invertidas); na
+\emph{justificação à esquerda}, em ordem crescente do novo início, o mais cedo possível. Nenhuma
+passada aumenta o \emph{makespan}, e o par é repetido enquanto houver melhora. Na
+Figura~\ref{fig:fbi}, a passada para trás leva a atividade 2 para o início e permite executar em
+paralelo as atividades 1 e 3, que juntas usam as 4 unidades do recurso: o \emph{makespan} cai de 13
+para 10.
+
+\begin{figure}[!htbp]
+\centering
+\includegraphics[width=.8\textwidth]{figuras/fbi_exemplo.png}
+\caption{Justificação dupla aplicada ao cronograma da Figura~\ref{fig:decod}: (a) cronograma
+inicial do SGS serial; (b) após a justificação à direita; (c) após a justificação à esquerda.}
+\label{fig:fbi}
+\end{figure}
+
+% =============================================================================
+\section{Mecanismos de intensificação e diversificação}\label{sec:divint}
+% =============================================================================
+
+\textbf{Intensificação.} A justificação dupla é uma busca local aplicada a cada cronograma gerado
+e, com a escrita lamarckiana, concentra a população em listas localmente bem compactadas. A seleção
+gulosa também intensifica, pois o \emph{makespan} de cada posição da população nunca piora, e os
+passos da mutação diminuem à medida que a população converge, pois os vetores diferença vêm dos
+próprios indivíduos \cite{storn1997}.
+
+\textbf{Diversificação.} O vetor-base sorteado da ED/rand/1 evita que a população seja atraída
+para o melhor indivíduo. Aceitar empates ($f_u \le f_i$) permite à população andar sobre os platôs
+da função objetivo, muito comuns no RCPSP, em que listas diferentes geram o mesmo \emph{makespan}.
+Como a escrita lamarckiana acelera a convergência, há ainda um reinício parcial: após $G_r = 20$
+gerações sem melhora, só os $10\%$ melhores ($\rho = 0{,}1$) são mantidos e os demais são sorteados
+de novo. Ele foi incluído porque, em testes preliminares em j601\_7, sem ele a melhor solução era
+encontrada nos primeiros segundos e as centenas de gerações seguintes não a alteravam.
+
+% =============================================================================
+\section{Detalhes de implementação}\label{sec:impl}
+% =============================================================================
+
+O algoritmo foi implementado em Python~3.12.3 com NumPy~2.5.4, sem bibliotecas de otimização:
+leitura das instâncias, SGS, justificação, ED, verificação de viabilidade e análise TTT foram
+programados pelo autor, no pacote \texttt{rcpsp\_de} (módulos \texttt{instance}, \texttt{schedule},
+\texttt{de}, \texttt{experiment} e \texttt{ttt}), com \emph{scripts} para cada etapa experimental,
+testes automatizados e um \emph{notebook} que gera tabelas e gráficos. As sementes derivam do nome
+da instância e do número da execução, e os resultados são reprodutíveis. Os experimentos rodaram em
+um Apple M4 (4 núcleos de desempenho e 6 de eficiência, 16~GB de RAM) com macOS~27, com 4 processos em paralelo, um
+por núcleo de desempenho, para que todas as execuções com limite de tempo tivessem a mesma
+capacidade de processamento. Nas execuções finais, uma avaliação (decodificação e justificação)
+levou em média 1,4~ms nas instâncias j30, 2,7~ms nas j60 e 12~ms nas j120. Código:
+\url{https://github.com/falconeee/opt-meta-heuristicas/tree/main/T2}.
+
+% =============================================================================
+\section{Experimentos e resultados computacionais}\label{sec:exp}
+% =============================================================================
+
+\subsection{Instâncias}
+
+Foram usadas as instâncias de modo único da PSPLIB \cite{kolisch1997psplib} indicadas no
+enunciado, todas com 4 recursos renováveis: j301\_1 a j303\_6 (26 instâncias com 30 atividades),
+j601\_1 a j603\_6 (26 com 60; o enunciado menciona 23, mas o intervalo tem 26) e j1201\_1 a
+j1201\_3 (3 com 120). As referências são os ótimos de j30 e, para j60 e j120, os melhores limites
+superiores conhecidos, ótimos quando iguais ao melhor limite inferior; só j1201\_1 está em aberto
+(limites 104 e 105).
+
+\subsection{Calibração dos parâmetros}
+
+Foram calibrados os três parâmetros de controle da ED: o tamanho da população
+$NP \in \{20, 50, 100\}$, o fator de escala $F \in \{0{,}3;\ 0{,}5;\ 0{,}9\}$ e a taxa de
+cruzamento $CR \in \{0{,}1;\ 0{,}5;\ 0{,}9\}$. Cada uma das 27 combinações foi executada uma vez,
+por 180~s, em cada instância do conjunto de calibração $T = \{\text{j301\_1}, \text{j603\_6},
+\text{j1201\_1}\}$, num total de 81 execuções (cerca de 4~h de processamento). Os demais parâmetros
+ficaram fixos: $G_r = 20$ e $\rho = 0{,}1$. A melhor combinação é a de menor \emph{gap} médio nas
+três instâncias, com desempate pelo tempo médio até a melhor solução.
+
+\begin{table}[!htbp]
+\centering
+\caption{Calibração: \emph{makespan} obtido em 180~s para cada combinação de parâmetros. Em
+negrito, a combinação escolhida.}\label{tab:calib}
+\scriptsize
+\setlength{\tabcolsep}{2.6pt}
+\begin{tabular}{rrrrrr@{\hspace{10pt}}rrrrrr@{\hspace{10pt}}rrrrrr}
+\toprule
+$NP$ & $F$ & $CR$ & j301\_1 & j603\_6 & j1201\_1 & $NP$ & $F$ & $CR$ & j301\_1 & j603\_6 & j1201\_1 & $NP$ & $F$ & $CR$ & j301\_1 & j603\_6 & j1201\_1 \\
+\midrule
+\tabinput{tabelas/calibracao.tex}
+\bottomrule
+\end{tabular}
+\end{table}
+
+Na Tabela~\ref{tab:calib}, todas as combinações encontraram o ótimo de j301\_1 (43) e de j603\_6
+(57, igual ao caminho crítico, um limite inferior trivial). As combinações só diferem em j1201\_1:
+16 das 27 chegaram a 106, 8 a 107, 2 a 109, e só $NP = 20$, $F = 0{,}5$, $CR = 0{,}1$ alcançou o
+melhor valor conhecido, 105, aos 141~s. Nessa instância, o \emph{makespan} médio cresce com $NP$
+(106,2; 106,6; 106,7), com $CR$ (106,1; 106,4; 106,9) e com $F = 0{,}9$ (107,2, contra 106,1 para
+0,3 e 0,5): populações pequenas fazem mais gerações no mesmo tempo, e $F$ e $CR$ pequenos geram
+vetores experimentais próximos do alvo, complementando a busca local da justificação. Com uma
+execução por combinação, diferenças de uma unidade devem ser lidas com cautela.
+
+\subsection{Resultados finais}
+
+Com a combinação escolhida, cada instância foi resolvida 5 vezes, com $G_{\max} = 2000$ gerações e
+$G_{sm} = 500$ gerações sem melhora. Todas as 275 execuções pararam pelo segundo critério. A
+Tabela~\ref{tab:res} segue o modelo do enunciado: $f_{MH}$ é o melhor ($Min_5$) e o médio
+($\text{Média}_5$) \emph{makespan} das 5 execuções; o tempo é o necessário para obter a melhor solução da
+execução, na melhor execução ($Min_5$) e na média das 5 ($\text{Média}_5$); e
+$gap = (f_{MH} - f_{\text{ótimo}})/f_{\text{ótimo}}$, em porcentagem. A Tabela~\ref{tab:resumo} resume os
+resultados por conjunto.
+
+\begin{table}[!t]
+\centering
+\caption{Resultados finais (5 execuções por instância). Tempos em segundos e \emph{gaps} em \%;
+$^*$ indica o melhor valor conhecido, não provado ótimo.}\label{tab:res}
+\scriptsize
+\setlength{\tabcolsep}{2.2pt}
+\begin{tabular}{lrrrrrrr@{\hspace{10pt}}lrrrrrrr}
+\toprule
+& & \multicolumn{2}{c}{$f_{MH}$} & \multicolumn{2}{c}{Tempo (s)} & & & & & \multicolumn{2}{c}{$f_{MH}$} & \multicolumn{2}{c}{Tempo (s)} & & \\
+\cmidrule(lr){3-4}\cmidrule(lr){5-6}\cmidrule(lr){11-12}\cmidrule(lr){13-14}
+Instância & $f_{\text{ót}}$ & $Min_5$ & $\text{Méd}_5$ & $Min_5$ & $\text{Méd}_5$ & $gap_{Min}$ & $gap_{\text{Méd}}$ &
+Instância & $f_{\text{ót}}$ & $Min_5$ & $\text{Méd}_5$ & $Min_5$ & $\text{Méd}_5$ & $gap_{Min}$ & $gap_{\text{Méd}}$ \\
+\midrule
+\tabinput{tabelas/resultados.tex}
+\bottomrule
+\end{tabular}
+\end{table}
+
+
+\textbf{Qualidade e robustez.} O ED+FBI encontrou o ótimo em 130 de 130 execuções j30 e em 125 de
+130 j60; a exceção é j601\_7, em que as 5 execuções terminaram em 73, um acima do ótimo
+(\emph{gap} de 1,4\%). Nas j120, o \emph{gap} médio foi de 1,2\% na melhor execução e de 1,7\% na
+média, com variação de até dois períodos entre execuções (de 111 a 113 em j1201\_2): os resultados
+são muito estáveis nos conjuntos menores e só variam com 120 atividades.
+
+\begin{table}[!t]
+\centering
+\caption{Resumo por conjunto, para o ED+FBI e para a ED pura (sem justificação), com os mesmos
+parâmetros e critérios de parada: instâncias com o ótimo atingido em alguma execução, execuções no
+ótimo, \emph{gaps} médios (\%), desvio-padrão médio do \emph{makespan} nas 5 execuções, tempo médio
+até a melhor solução e tempo médio total (s).}\label{tab:resumo}
+\footnotesize
+\setlength{\tabcolsep}{3.5pt}
+\begin{tabular}{llrrrrrrr}
+\toprule
+Conjunto & Método & Ótimo & Execuções & $gap_{Min}$ & $gap_{\text{Méd}}$ & Desvio & Tempo até a melhor & Tempo total \\
+\midrule
+\tabinput{tabelas/ablacao.tex}
+\bottomrule
+\end{tabular}
+\end{table}
+
+\textbf{Tempo.} Em 218 das 260 execuções j30 e j60, a melhor solução já estava na população
+inicial: os primeiros grupos de parâmetros da PSPLIB, usados aqui, são relativamente fáceis para um
+método com justificação. O tempo total (14~s em j30, 29~s em j60, 186~s em j120) é dominado pelas
+500 gerações sem melhora do critério de parada.
+
+\textbf{Convergência e TTT-plot.} Escolheu-se j601\_2, de tamanho médio, em que o ótimo (68) é
+atingido em todas as execuções, mas não na população inicial. As execuções partem de 72 ou 73 e
+chegam ao ótimo entre as gerações 1 e 48 (Figura~\ref{fig:conv}a). Para o TTT-plot
+\cite{aiex2007}, a instância foi resolvida 200 vezes, cada execução parando ao atingir o ótimo.
+Todas o atingiram, com tempo mediano de 1,0~s e máximo de 7,6~s. Os tempos ordenados $t_{(i)}$,
+associados a $p_i = (i - 1/2)/200$, ajustam-se bem a uma exponencial deslocada
+$1 - e^{-(t-\mu)/\lambda}$, com $\mu = 0{,}12$~s e $\lambda = 1{,}15$~s estimados pelos quartis do
+gráfico quantil-quantil (Figura~\ref{fig:conv}b); 91\% das execuções chegaram ao alvo em até 3~s.
+
+\begin{figure}[!htbp]
+\centering
+\includegraphics[width=.86\textwidth]{figuras/conv_ttt_j601_2.png}
+\caption{j601\_2: (a) melhor \emph{makespan} por geração na melhor execução (azul) e nas demais
+(cinza), com o ótimo tracejado; (b) TTT-plot com alvo igual ao ótimo e exponencial deslocada ajustada.}
+\label{fig:conv}
+\end{figure}
+
+\textbf{Efeito da justificação.} Para medir a contribuição da justificação dupla, os experimentos
+finais foram repetidos com a ED pura, sem FBI e sem escrita lamarckiana, com os mesmos parâmetros e
+critérios de parada (Tabela~\ref{tab:resumo}). Sem ela, a ED encontra o ótimo em 126 das 130
+execuções j30 e em 111 das 130 j60, e os \emph{gaps} médios nas j120 sobem de 1,20\% e 1,73\% para
+7,33\% e 9,33\%. Como a justificação encarece cada avaliação, as execuções do ED+FBI também foram
+mais longas. Para separar os dois efeitos, a ED pura foi executada 5 vezes em cada instância j120
+com 180~s, próximo do tempo médio das execuções do ED+FBI (186~s): avaliando cerca de 102 mil vetores por execução,
+6,5 vezes mais que os 15,6 mil do ED+FBI, ela chegou a \emph{gaps} médios de 6,72\% e 8,27\%. O
+ganho vem, portanto, da justificação, e não do tempo adicional.
+
+
+
+% =============================================================================
+\section{Principais conclusões}\label{sec:conc}
+% =============================================================================
+
+Representar as soluções por chaves aleatórias permitiu aplicar a ED ao RCPSP sem alterar seus
+operadores, com o SGS serial garantindo cronogramas sempre viáveis. A justificação dupla com escrita
+lamarckiana foi o componente decisivo para a qualidade, e o reinício parcial compensou a perda de
+diversidade que ela provoca: o ED+FBI resolveu na otimalidade todas as instâncias j30 e 25 das 26 j60
+e ficou a 1,2\% dos melhores valores conhecidos nas j120.
+
+Entre as limitações, as instâncias j30 e j60 usadas são as dos primeiros grupos de parâmetros da
+PSPLIB, em geral as mais fáceis; a calibração, com uma execução por combinação, só distinguiu as
+combinações em uma instância; e a implementação em Python avalia menos soluções por segundo que
+implementações compiladas. Como trabalhos futuros, sugerem-se variantes adaptativas da ED, como o
+SHADE \cite{tanabe2013}; combinar os esquemas serial e paralelo de geração de cronogramas; e avaliar
+o método em todas as instâncias j60 e j120 com orçamento fixo de cronogramas, como é usual na
+literatura \cite{kolisch2006}.
+
+\bibliographystyle{sbc}
+\bibliography{referencias}
+
+\end{document}

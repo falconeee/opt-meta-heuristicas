@@ -1,0 +1,4 @@
+set,instances,gapMin_mean,gapAvg_mean,best_hits,runs_at_opt,time_avg,total_time_avg
+j30,26,0.0,0.0,26,130,0.06,14.223
+j60,26,0.053,0.053,25,125,0.264,28.626
+j120,3,1.196,1.73,0,0,61.308,186.406
